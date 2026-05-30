@@ -1,0 +1,287 @@
+# file: pages/dashboard_page.py
+import jdatetime
+from PySide6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QGridLayout,
+    QLabel,
+    QHBoxLayout,
+    QFrame,
+    QPushButton,
+    QTableWidget,
+    QHeaderView,
+    QTableWidgetItem,
+    QScrollArea,
+)
+from ui_helpers import style_table
+from PySide6.QtCore import Qt, QSettings, Signal
+from PySide6.QtGui import QIcon, QCursor
+from utils import resource_path
+
+
+class DashboardPage(QWidget):
+    add_invoice_requested = Signal()
+    add_customer_requested = Signal()
+    add_expense_requested = Signal()
+
+    def __init__(self, db_manager, parent=None):
+        super().__init__(parent)
+        self.db_manager = db_manager
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        content = QWidget()
+        main_layout = QVBoxLayout(content)
+        main_layout.setContentsMargins(28, 24, 28, 24)
+        main_layout.setSpacing(20)
+
+        welcome_frame = QFrame(objectName="formDialog")
+        welcome_layout = QVBoxLayout(welcome_frame)
+        welcome_layout.setContentsMargins(20, 16, 20, 16)
+        self.welcome_text_label = QLabel(objectName="welcomeLabel")
+        self.welcome_text_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        welcome_sub = QLabel(
+            "خلاصه‌ای از وضعیت مالی کسب‌وکار شما در یک نگاه",
+            objectName="pageSubtitleLabel",
+        )
+        welcome_sub.setAlignment(Qt.AlignmentFlag.AlignRight)
+        welcome_layout.addWidget(self.welcome_text_label)
+        welcome_layout.addWidget(welcome_sub)
+        main_layout.addWidget(welcome_frame)
+
+        kpi_layout = QHBoxLayout()
+        kpi_layout.setSpacing(16)
+        self.sales_kpi, self.sales_val = self._create_kpi_box(
+            "فروش این ماه", resource_path("assets/icons/trending-up.svg"), "#16a34a"
+        )
+        self.expenses_kpi, self.expenses_val = self._create_kpi_box(
+            "هزینه این ماه", resource_path("assets/icons/trending-down.svg"), "#dc2626"
+        )
+        self.profit_kpi, self.profit_val = self._create_kpi_box(
+            "سود خالص ماه", resource_path("assets/icons/dollar-sign.svg"), "#2563eb"
+        )
+        kpi_layout.addWidget(self.sales_kpi)
+        kpi_layout.addWidget(self.expenses_kpi)
+        kpi_layout.addWidget(self.profit_kpi)
+        main_layout.addLayout(kpi_layout)
+
+        grid_layout = QGridLayout()
+        grid_layout.setSpacing(16)
+
+        self.low_stock_frame = self._create_info_table_box(
+            "هشدار موجودی کالا",
+            "کالاهایی با موجودی ۱۰ عدد یا کمتر",
+            resource_path("assets/icons/alert-triangle.svg"),
+        )
+        self.low_stock_table = self.low_stock_frame.findChild(QTableWidget)
+
+        self.upcoming_cheques_frame = self._create_info_table_box(
+            "چک‌های در انتظار وصول",
+            "۵ چک نزدیک به سررسید",
+            resource_path("assets/icons/credit-card.svg"),
+        )
+        self.upcoming_cheques_table = self.upcoming_cheques_frame.findChild(
+            QTableWidget
+        )
+
+        self.quick_access_frame = self._create_quick_access_section()
+
+        grid_layout.addWidget(self.low_stock_frame, 0, 0)
+        grid_layout.addWidget(self.upcoming_cheques_frame, 0, 1)
+        grid_layout.addWidget(self.quick_access_frame, 0, 2)
+        grid_layout.setColumnStretch(0, 2)
+        grid_layout.setColumnStretch(1, 2)
+        grid_layout.setColumnStretch(2, 1)
+        main_layout.addLayout(grid_layout)
+
+        self.company_info_frame = self._create_company_info_section()
+        main_layout.addWidget(self.company_info_frame)
+        main_layout.addStretch()
+
+        scroll.setWidget(content)
+        page_layout = QVBoxLayout(self)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.addWidget(scroll)
+
+        self.refresh_dashboard()
+
+    def _create_kpi_box(self, title, icon_path, color):
+        frame = QFrame(objectName="kpiBox")
+        layout = QVBoxLayout(frame)
+        layout.setSpacing(8)
+        top_layout = QHBoxLayout()
+        icon_label = QLabel()
+        icon_label.setPixmap(QIcon(icon_path).pixmap(28, 28))
+        title_label = QLabel(title, objectName="kpiTitleLabel")
+        top_layout.addWidget(icon_label)
+        top_layout.addWidget(title_label)
+        top_layout.addStretch()
+        value_label = QLabel("۰", objectName="kpiValueLabel")
+        value_label.setStyleSheet(f"color: {color};")
+        layout.addLayout(top_layout)
+        layout.addWidget(value_label)
+        return frame, value_label
+
+    def _create_info_table_box(self, title, subtitle, icon_path):
+        frame = QFrame(objectName="formDialog")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+
+        title_layout = QHBoxLayout()
+        text_layout = QVBoxLayout()
+        text_layout.setSpacing(2)
+        title_label = QLabel(title, objectName="sectionTitleLabel")
+        title_label.setStyleSheet("border: none; margin: 0; padding: 0;")
+        sub_label = QLabel(subtitle, objectName="pageSubtitleLabel")
+        text_layout.addWidget(title_label)
+        text_layout.addWidget(sub_label)
+        icon_label = QLabel()
+        icon_label.setPixmap(QIcon(icon_path).pixmap(24, 24))
+        title_layout.addLayout(text_layout, 1)
+        title_layout.addWidget(icon_label)
+        layout.addLayout(title_layout)
+
+        table = QTableWidget()
+        style_table(table)
+        layout.addWidget(table)
+        return frame
+
+    def _create_quick_access_section(self):
+        frame = QFrame(objectName="formDialog")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        title = QLabel("دسترسی سریع", objectName="sectionTitleLabel")
+        title.setStyleSheet("border: none; margin: 0; padding: 0;")
+        layout.addWidget(title)
+
+        add_invoice_btn = QPushButton(
+            " صدور فاکتور جدید", icon=QIcon(resource_path("assets/icons/file-plus.svg"))
+        )
+        add_customer_btn = QPushButton(
+            " افزودن مشتری جدید",
+            icon=QIcon(resource_path("assets/icons/user-plus.svg")),
+        )
+        add_expense_btn = QPushButton(
+            " ثبت هزینه جدید", icon=QIcon(resource_path("assets/icons/dollar-sign.svg"))
+        )
+        for btn in [add_invoice_btn, add_customer_btn, add_expense_btn]:
+            btn.setObjectName("quickActionButton")
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+
+        add_invoice_btn.clicked.connect(self.add_invoice_requested.emit)
+        add_customer_btn.clicked.connect(self.add_customer_requested.emit)
+        add_expense_btn.clicked.connect(self.add_expense_requested.emit)
+        layout.addWidget(add_invoice_btn)
+        layout.addWidget(add_customer_btn)
+        layout.addWidget(add_expense_btn)
+        layout.addStretch()
+        return frame
+
+    def _create_company_info_section(self):
+        frame = QFrame(objectName="formDialog")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
+
+        title = QLabel("اطلاعات شرکت", objectName="sectionTitleLabel")
+        title.setStyleSheet("border: none; margin: 0; padding: 0 0 8px 0;")
+        layout.addWidget(title)
+
+        info_layout = QHBoxLayout()
+        self.company_name_label = QLabel("<b>نام شرکت:</b> —")
+        self.company_phone_label = QLabel("<b>تلفن:</b> —")
+        self.company_address_label = QLabel("<b>آدرس:</b> —")
+        info_layout.addWidget(self.company_name_label, 1)
+        info_layout.addWidget(self.company_phone_label, 1)
+        info_layout.addWidget(self.company_address_label, 2)
+        layout.addLayout(info_layout)
+        return frame
+
+    def refresh_dashboard(self):
+        settings = QSettings("MySoft", "HesabYar")
+        username = settings.value("last_username", "کاربر")
+        self.welcome_text_label.setText(f"سلام {username}، خوش آمدید 👋")
+
+        try:
+            today = jdatetime.date.today()
+            start_of_month = today.replace(day=1).strftime("%Y/%m/%d")
+            next_month = today.replace(day=28) + jdatetime.timedelta(days=4)
+            end_of_month = (
+                next_month - jdatetime.timedelta(days=next_month.day)
+            ).strftime("%Y/%m/%d")
+
+            summary = self.db_manager.get_financial_summary_by_date_range(
+                start_of_month, end_of_month
+            )
+            self.sales_val.setText(f"{summary['total_revenue']:,.0f} ریال")
+            self.expenses_val.setText(f"{summary['total_expenses']:,.0f} ریال")
+            self.profit_val.setText(f"{summary['net_profit']:,.0f} ریال")
+        except Exception as e:
+            print(f"Error loading financial KPIs: {e}")
+
+        try:
+            self.low_stock_table.setColumnCount(2)
+            self.low_stock_table.setHorizontalHeaderLabels(
+                ["نام کالا", "تعداد باقی‌مانده"]
+            )
+            self.low_stock_table.horizontalHeader().setSectionResizeMode(
+                0, QHeaderView.ResizeMode.Stretch
+            )
+            self.low_stock_table.horizontalHeader().setSectionResizeMode(
+                1, QHeaderView.ResizeMode.ResizeToContents
+            )
+            low_stock_items = self.db_manager.get_low_stock_products(threshold=10)
+            self.low_stock_table.setRowCount(len(low_stock_items))
+            for row, item in enumerate(low_stock_items):
+                self.low_stock_table.setItem(row, 0, QTableWidgetItem(item["name"]))
+                qty_item = QTableWidgetItem(str(item["stock_quantity"]))
+                qty_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.low_stock_table.setItem(row, 1, qty_item)
+        except Exception as e:
+            print(f"Error loading low stock items: {e}")
+
+        try:
+            self.upcoming_cheques_table.setColumnCount(3)
+            self.upcoming_cheques_table.setHorizontalHeaderLabels(
+                ["شماره چک", "تاریخ سررسید", "مبلغ"]
+            )
+            self.upcoming_cheques_table.horizontalHeader().setSectionResizeMode(
+                0, QHeaderView.ResizeMode.Stretch
+            )
+            self.upcoming_cheques_table.horizontalHeader().setSectionResizeMode(
+                1, QHeaderView.ResizeMode.ResizeToContents
+            )
+            self.upcoming_cheques_table.horizontalHeader().setSectionResizeMode(
+                2, QHeaderView.ResizeMode.ResizeToContents
+            )
+            upcoming_cheques = self.db_manager.get_upcoming_cheques(limit=5)
+            self.upcoming_cheques_table.setRowCount(len(upcoming_cheques))
+            for row, cheque in enumerate(upcoming_cheques):
+                self.upcoming_cheques_table.setItem(
+                    row, 0, QTableWidgetItem(cheque["cheque_number"])
+                )
+                self.upcoming_cheques_table.setItem(
+                    row, 1, QTableWidgetItem(cheque["due_date"])
+                )
+                self.upcoming_cheques_table.setItem(
+                    row, 2, QTableWidgetItem(f"{cheque['amount']:,.0f} ریال")
+                )
+        except Exception as e:
+            print(f"Error loading upcoming cheques: {e}")
+
+        try:
+            company_name = settings.value("company/name", "ثبت نشده")
+            company_phone = settings.value("company/phone", "ثبت نشده")
+            company_address = settings.value("company/address", "ثبت نشده")
+            self.company_name_label.setText(f"<b>نام شرکت:</b> {company_name}")
+            self.company_phone_label.setText(f"<b>تلفن:</b> {company_phone}")
+            self.company_address_label.setText(f"<b>آدرس:</b> {company_address}")
+        except Exception as e:
+            print(f"Error loading company info: {e}")
